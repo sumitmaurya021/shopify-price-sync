@@ -5,9 +5,6 @@ const config = require('../config');
  * Handle product update webhooks from the master store
  */
 async function handleProductUpdate(req, res) {
-  // Respond to Shopify immediately so they don't think it failed (timeout is 5 secs)
-  res.status(200).send('Webhook Received');
-
   const masterProduct = req.body;
   const handle = masterProduct.handle;
   console.log(`\n📦 Webhook received for Master Product: ${masterProduct.title} (Handle: ${handle})`);
@@ -41,6 +38,10 @@ async function handleProductUpdate(req, res) {
       console.log(`⚠️ Variant with SKU [${masterSku}] not found in Child Product. Skipping...`);
     }
   }
+
+  // Send response AFTER all work is done. 
+  // In Vercel, if you send this before the work is done, the function freezes and API calls timeout!
+  res.status(200).send('Webhook Processed Successfully');
 }
 
 module.exports = {
