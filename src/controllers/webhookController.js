@@ -1,0 +1,48 @@
+const shopifyService = require('../services/shopifyService');
+const config = require('../config');
+
+/**
+ * Handle product update webhooks from the master store
+ */
+async function handleProductUpdate(req, res) {
+  // Respond to Shopify immediately so they don't think it failed (timeout is 5 secs)
+  res.status(200).send('Webhook Received');
+
+  const masterProduct = req.body;
+  const handle = masterProduct.handle;
+  console.log(`\n📦 Webhook received for Master Product: ${masterProduct.title} (Handle: ${handle})`);
+
+  // 1. Find the corresponding product in the child store
+  const childProduct = await shopifyService.getChildProductByHandle(handle);
+
+  if (!childProduct) {
+    console.log(`⚠️ Product with handle '${handle}' not found in Child Store. Skipping...`);
+    return;
+  }
+
+  // 2. Loop through Master variants and find matching Child variants (matching by SKU)
+  for (const masterVariant of masterProduct.variants) {
+    const masterSku = masterVariant.sku;
+    const masterPrice = parseFloat(masterVariant.price);
+    const newChildPrice = masterPrice * config.priceMultiplier;
+
+    if (!masterSku) {
+      console.log(`⚠️ Master variant ${masterVariant.id} has no SKU. Cannot match. Skipping...`);
+      continue;
+    }
+
+    // Find the matching variant in child product
+    const childVariant = childProduct.variants.find(v => v.sku === masterSku);
+
+    if (childVariant) {
+      console.log(`🔄 Updating Price for SKU [${masterSku}] from ${childVariant.price} to ${newChildPrice}`);
+      await shopifyService.updateChildVariantPrice(childVariant.id, newChildPrice);
+    } else {
+      console.log(`⚠️ Variant with SKU [${masterSku}] not found in Child Product. Skipping...`);
+    }
+  }
+}
+
+module.exports = {
+  handleProductUpdate
+};

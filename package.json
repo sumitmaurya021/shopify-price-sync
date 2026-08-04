@@ -1,0 +1,18 @@
+{
+  "name": "shopify-price-sync",
+  "version": "1.0.0",
+  "description": "Sync prices from Master store to Child store with a multiplier",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "axios": "^1.6.7",
+    "dotenv": "^16.4.5",
+    "express": "^4.18.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.0"
+  }
+}
