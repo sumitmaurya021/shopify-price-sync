@@ -1,4 +1,3 @@
-const axios = require('axios');
 const config = require('../config');
 
 /**
@@ -8,19 +7,29 @@ const config = require('../config');
  */
 async function getChildProductByHandle(handle) {
   try {
-    const response = await axios.get(`https://${config.childStoreUrl}/admin/api/2024-01/products.json?handle=${handle}`, {
+    const url = `https://${config.childStoreUrl}/admin/api/2024-01/products.json?handle=${handle}`;
+    console.log(`🔍 Fetching child product from: ${url}`);
+    
+    const response = await fetch(url, {
+      method: 'GET',
       headers: {
         'X-Shopify-Access-Token': config.childStoreAccessToken,
         'Content-Type': 'application/json'
       }
     });
 
-    if (response.data.products.length > 0) {
-      return response.data.products[0];
+    if (!response.ok) {
+      throw new Error(`Shopify API responded with status ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    if (data.products && data.products.length > 0) {
+      return data.products[0];
     }
     return null;
   } catch (error) {
-    console.error("Error fetching child product:", error.response?.data || error.message);
+    console.error("❌ Error fetching child product:", error.message);
     return null;
   }
 }
@@ -33,6 +42,7 @@ async function getChildProductByHandle(handle) {
  */
 async function updateChildVariantPrice(variantId, newPrice) {
   try {
+    const url = `https://${config.childStoreUrl}/admin/api/2024-01/variants/${variantId}.json`;
     const payload = {
       variant: {
         id: variantId,
@@ -40,15 +50,22 @@ async function updateChildVariantPrice(variantId, newPrice) {
       }
     };
 
-    await axios.put(`https://${config.childStoreUrl}/admin/api/2024-01/variants/${variantId}.json`, payload, {
+    const response = await fetch(url, {
+      method: 'PUT',
       headers: {
         'X-Shopify-Access-Token': config.childStoreAccessToken,
         'Content-Type': 'application/json'
-      }
+      },
+      body: JSON.stringify(payload)
     });
+
+    if (!response.ok) {
+      throw new Error(`Shopify API responded with status ${response.status}`);
+    }
+
     console.log(`✅ Successfully updated Variant ID ${variantId} to price ${newPrice}`);
   } catch (error) {
-    console.error(`❌ Error updating variant ${variantId}:`, error.response?.data || error.message);
+    console.error(`❌ Error updating variant ${variantId}:`, error.message);
   }
 }
 
