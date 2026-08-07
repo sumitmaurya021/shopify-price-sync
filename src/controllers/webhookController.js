@@ -6,55 +6,67 @@ const config = require('../config');
  */
 async function handleProductUpdate(req, res) {
   const masterProduct = req.body;
-  const handle = masterProduct.handle;
-  console.log(`\n📦 Webhook received for Master Product: ${masterProduct.title} (Handle: ${handle})`);
+  console.log(`\n📦 Webhook received for Master Product: "${masterProduct.title}" (ID: ${masterProduct.id})`);
 
-  // 1. Find the corresponding product in the child store
-  const childProduct = await shopifyService.getChildProductByHandle(handle);
-
-  if (!childProduct) {
-    console.log(`⚠️ Product with handle '${handle}' not found in Child Store. Skipping...`);
-    // IMPORTANT: Even if skipped, we MUST respond to Shopify to prevent them from retrying and queuing webhooks!
-    return res.status(200).send('Webhook Processed (Product Not Found)');
+  if (!masterProduct || !masterProduct.variants || masterProduct.variants.length === 0) {
+    console.log(`⚠️ Master product has no variants. Skipping...`);
+    return res.status(200).send('Webhook Processed (No Variants)');
   }
 
-  // 2. Loop through Master variants and find matching Child variants (matching by SKU)
-  // Instead of updating one by one, we will collect all Promises and run them concurrently for maximum speed!
   const updatePromises = [];
 
-  for (const masterVariant of masterProduct.variants) {
-    const masterSku = masterVariant.sku;
-    const masterPrice = parseFloat(masterVariant.price);
-    const newChildPrice = masterPrice * config.priceMultiplier;
+  // Iterate over master product variants concurrently
+  await Promise.all(
+    masterProduct.variants.map(async (masterVariant) => {
+      const masterSku = masterVariant.sku ? masterVariant.sku.trim() : null;
+      const masterPrice = parseFloat(masterVariant.price);
 
-    if (!masterSku) {
-      console.log(`⚠️ Master variant ${masterVariant.id} has no SKU. Cannot match. Skipping...`);
-      continue;
-    }
+      if (!masterSku) {
+        console.log(`⚠️ Master variant ID ${masterVariant.id} has no SKU. Skipping SKU lookup...`);
+        return;
+      }
 
-    // Find the matching variant in child product
-    const childVariant = childProduct.variants.find(v => v.sku === masterSku);
+      if (isNaN(masterPrice)) {
+        console.log(`⚠️ Master variant SKU [${masterSku}] has invalid price (${masterVariant.price}). Skipping...`);
+        return;
+      }
 
-    if (childVariant) {
-      console.log(`🔄 Queuing Price Update for SKU [${masterSku}] from ${childVariant.price} to ${newChildPrice}`);
-      // Push the promise into our array (do not await here!)
-      updatePromises.push(shopifyService.updateChildVariantPrice(childVariant.id, newChildPrice));
-    } else {
-      console.log(`⚠️ Variant with SKU [${masterSku}] not found in Child Product. Skipping...`);
-    }
-  }
+      // 1. Find variant in child store strictly using SKU only
+      const childVariant = await shopifyService.getChildVariantBySku(masterSku);
+
+      if (!childVariant) {
+        console.log(`⚠️ Variant with SKU [${masterSku}] not found in Child Store. Skipping...`);
+        return;
+      }
+
+      // 2. Calculate expected price for Child Store
+      const expectedChildPrice = parseFloat((masterPrice * config.priceMultiplier).toFixed(2));
+      const currentChildPrice = parseFloat(childVariant.price);
+
+      // 3. Check if Child Store price is ALREADY updated to expected price
+      if (Math.abs(currentChildPrice - expectedChildPrice) < 0.001) {
+        console.log(`⏩ [SKU: ${masterSku}] Price in Child Store ($${currentChildPrice.toFixed(2)}) is ALREADY updated to expected price ($${expectedChildPrice.toFixed(2)} = Master $${masterPrice.toFixed(2)} * ${config.priceMultiplier}). SKIPPING UPDATE.`);
+        return;
+      }
+
+      // 4. Price update needed
+      console.log(`🔄 [SKU: ${masterSku}] Updating Child Store Price from $${currentChildPrice.toFixed(2)} to $${expectedChildPrice.toFixed(2)} (Master: $${masterPrice.toFixed(2)} * ${config.priceMultiplier})`);
+      updatePromises.push(shopifyService.updateChildVariantPrice(childVariant.id, expectedChildPrice));
+    })
+  );
 
   // Execute all updates concurrently in parallel
   if (updatePromises.length > 0) {
     await Promise.all(updatePromises);
-    console.log(`⚡ All ${updatePromises.length} variants updated concurrently!`);
+    console.log(`⚡ Successfully updated ${updatePromises.length} variant price(s) in Child Store!`);
+  } else {
+    console.log(`ℹ️ No variant price updates were necessary.`);
   }
 
-  // Send response AFTER all work is done. 
-  // In Vercel, if you send this before the work is done, the function freezes and API calls timeout!
   res.status(200).send('Webhook Processed Successfully');
 }
 
 module.exports = {
   handleProductUpdate
 };
+
