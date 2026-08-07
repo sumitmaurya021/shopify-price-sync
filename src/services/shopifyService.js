@@ -1,35 +1,69 @@
 const config = require('../config');
 
 /**
- * Fetch a product by its handle from the child store
- * @param {string} handle - The product handle
- * @returns {Promise<Object|null>} The product object or null if not found
+ * Fetch a variant by its SKU from the child store using Shopify GraphQL API
+ * @param {string} sku - The variant SKU
+ * @returns {Promise<Object|null>} The variant object { id, sku, price } or null if not found
  */
-async function getChildProductByHandle(handle) {
+async function getChildVariantBySku(sku) {
   try {
-    const url = `https://${config.childStoreUrl}/admin/api/2024-01/products.json?handle=${handle}`;
-    console.log(`🔍 Fetching child product from: ${url}`);
-    
+    const url = `https://${config.childStoreUrl}/admin/api/2024-01/graphql.json`;
+    const query = `
+      query getVariantBySku($queryStr: String!) {
+        productVariants(first: 10, query: $queryStr) {
+          edges {
+            node {
+              id
+              legacyResourceId
+              sku
+              price
+            }
+          }
+        }
+      }
+    `;
+
+    console.log(`🔍 Searching child store variant by SKU: [${sku}]`);
+
     const response = await fetch(url, {
-      method: 'GET',
+      method: 'POST',
       headers: {
         'X-Shopify-Access-Token': config.childStoreAccessToken,
         'Content-Type': 'application/json'
-      }
+      },
+      body: JSON.stringify({
+        query,
+        variables: { queryStr: `sku:${sku}` }
+      })
     });
 
     if (!response.ok) {
-      throw new Error(`Shopify API responded with status ${response.status}`);
+      throw new Error(`Shopify GraphQL API responded with status ${response.status}`);
     }
 
     const data = await response.json();
-
-    if (data.products && data.products.length > 0) {
-      return data.products[0];
+    if (data.errors) {
+      console.error(`❌ GraphQL Errors for SKU [${sku}]:`, JSON.stringify(data.errors));
+      return null;
     }
+
+    const edges = data.data?.productVariants?.edges || [];
+    // Exact match on SKU
+    const match = edges.find(edge => edge.node && edge.node.sku === sku);
+
+    if (match) {
+      const variantNode = match.node;
+      const numericId = variantNode.legacyResourceId || variantNode.id.split('/').pop();
+      return {
+        id: numericId,
+        sku: variantNode.sku,
+        price: variantNode.price
+      };
+    }
+
     return null;
   } catch (error) {
-    console.error("❌ Error fetching child product:", error.message);
+    console.error(`❌ Error fetching child variant by SKU [${sku}]:`, error.message);
     return null;
   }
 }
@@ -43,10 +77,11 @@ async function getChildProductByHandle(handle) {
 async function updateChildVariantPrice(variantId, newPrice) {
   try {
     const url = `https://${config.childStoreUrl}/admin/api/2024-01/variants/${variantId}.json`;
+    const formattedPrice = newPrice.toFixed(2);
     const payload = {
       variant: {
         id: variantId,
-        price: newPrice.toFixed(2) // Ensure format is correct (e.g. 170.00)
+        price: formattedPrice
       }
     };
 
@@ -63,13 +98,14 @@ async function updateChildVariantPrice(variantId, newPrice) {
       throw new Error(`Shopify API responded with status ${response.status}`);
     }
 
-    console.log(`✅ Successfully updated Variant ID ${variantId} to price ${newPrice}`);
+    console.log(`✅ Successfully updated Variant ID ${variantId} to price ${formattedPrice}`);
   } catch (error) {
     console.error(`❌ Error updating variant ${variantId}:`, error.message);
   }
 }
 
 module.exports = {
-  getChildProductByHandle,
+  getChildVariantBySku,
   updateChildVariantPrice
 };
+
