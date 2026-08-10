@@ -1,4 +1,5 @@
 const config = require('../config');
+const logger = require('../utils/logger');
 
 /**
  * Fetch a variant by its SKU from the child store using Shopify GraphQL API
@@ -23,7 +24,7 @@ async function getChildVariantBySku(sku) {
       }
     `;
 
-    console.log(`🔍 Searching child store variant by SKU: [${sku}]`);
+    logger.logSearchingSku(sku);
 
     const response = await fetch(url, {
       method: 'POST',
@@ -43,7 +44,7 @@ async function getChildVariantBySku(sku) {
 
     const data = await response.json();
     if (data.errors) {
-      console.error(`❌ GraphQL Errors for SKU [${sku}]:`, JSON.stringify(data.errors));
+      logger.logError(`GraphQL Errors for SKU [${sku}]: ${JSON.stringify(data.errors)}`);
       return null;
     }
 
@@ -63,7 +64,7 @@ async function getChildVariantBySku(sku) {
 
     return null;
   } catch (error) {
-    console.error(`❌ Error fetching child variant by SKU [${sku}]:`, error.message);
+    logger.logError(`Error fetching child variant by SKU [${sku}]: ${error.message}`);
     return null;
   }
 }
@@ -98,9 +99,9 @@ async function updateChildVariantPrice(variantId, newPrice) {
       throw new Error(`Shopify API responded with status ${response.status}`);
     }
 
-    console.log(`✅ Successfully updated Variant ID ${variantId} to price ${formattedPrice}`);
+    logger.logVariantUpdateSuccess(variantId, formattedPrice);
   } catch (error) {
-    console.error(`❌ Error updating variant ${variantId}:`, error.message);
+    logger.logError(`Error updating variant ${variantId}: ${error.message}`);
   }
 }
 
