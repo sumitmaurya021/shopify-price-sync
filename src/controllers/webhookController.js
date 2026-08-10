@@ -1,17 +1,20 @@
 const shopifyService = require('../services/shopifyService');
 const config = require('../config');
+const { calculateSwedishPriceDetails } = require('../utils/priceCalculator');
+const logger = require('../utils/logger');
 
 /**
  * Handle product update webhooks from the master store
  */
 async function handleProductUpdate(req, res) {
   const masterProduct = req.body;
-  console.log(`\n📦 Webhook received for Master Product: "${masterProduct.title}" (ID: ${masterProduct.id})`);
-
+  
   if (!masterProduct || !masterProduct.variants || masterProduct.variants.length === 0) {
-    console.log(`⚠️ Master product has no variants. Skipping...`);
+    logger.logWarning('Master product has no variants. Skipping...');
     return res.status(200).send('Webhook Processed (No Variants)');
   }
+
+  logger.logWebhookHeader(masterProduct.title || 'Product', masterProduct.id);
 
   const updatePromises = [];
 
@@ -22,12 +25,12 @@ async function handleProductUpdate(req, res) {
       const masterPrice = parseFloat(masterVariant.price);
 
       if (!masterSku) {
-        console.log(`⚠️ Master variant ID ${masterVariant.id} has no SKU. Skipping SKU lookup...`);
+        logger.logWarning(`Master variant ID ${masterVariant.id} has no SKU. Skipping...`);
         return;
       }
 
       if (isNaN(masterPrice)) {
-        console.log(`⚠️ Master variant SKU [${masterSku}] has invalid price (${masterVariant.price}). Skipping...`);
+        logger.logWarning(`Master variant SKU [${masterSku}] has invalid price (${masterVariant.price}). Skipping...`);
         return;
       }
 
@@ -35,32 +38,40 @@ async function handleProductUpdate(req, res) {
       const childVariant = await shopifyService.getChildVariantBySku(masterSku);
 
       if (!childVariant) {
-        console.log(`⚠️ Variant with SKU [${masterSku}] not found in Child Store. Skipping...`);
+        logger.logWarning(`Variant with SKU [${masterSku}] not found in Child Store. Skipping...`);
         return;
       }
 
-      // 2. Calculate expected price for Child Store
-      const expectedChildPrice = parseFloat((masterPrice * config.priceMultiplier).toFixed(2));
+      // 2. Calculate expected price details (Base price & Rounding increase)
+      const { basePrice, finalPrice: expectedChildPrice, roundingDifference } = calculateSwedishPriceDetails(masterPrice, config.priceMultiplier);
       const currentChildPrice = parseFloat(childVariant.price);
+      const isAlreadyUpdated = Math.abs(currentChildPrice - expectedChildPrice) < 0.001;
 
-      // 3. Check if Child Store price is ALREADY updated to expected price
-      if (Math.abs(currentChildPrice - expectedChildPrice) < 0.001) {
-        console.log(`⏩ [SKU: ${masterSku}] Price in Child Store ($${currentChildPrice.toFixed(2)}) is ALREADY updated to expected price ($${expectedChildPrice.toFixed(2)} = Master $${masterPrice.toFixed(2)} * ${config.priceMultiplier}). SKIPPING UPDATE.`);
-        return;
+      // 3. Log calculation & action details card
+      logger.logVariantCalculation({
+        sku: masterSku,
+        masterPrice,
+        multiplier: config.priceMultiplier,
+        basePrice,
+        roundingDifference,
+        expectedChildPrice,
+        currentChildPrice,
+        isAlreadyUpdated
+      });
+
+      // 4. Queue price update if needed
+      if (!isAlreadyUpdated) {
+        updatePromises.push(shopifyService.updateChildVariantPrice(childVariant.id, expectedChildPrice));
       }
-
-      // 4. Price update needed
-      console.log(`🔄 [SKU: ${masterSku}] Updating Child Store Price from $${currentChildPrice.toFixed(2)} to $${expectedChildPrice.toFixed(2)} (Master: $${masterPrice.toFixed(2)} * ${config.priceMultiplier})`);
-      updatePromises.push(shopifyService.updateChildVariantPrice(childVariant.id, expectedChildPrice));
     })
   );
 
   // Execute all updates concurrently in parallel
   if (updatePromises.length > 0) {
     await Promise.all(updatePromises);
-    console.log(`⚡ Successfully updated ${updatePromises.length} variant price(s) in Child Store!`);
+    logger.logBatchSummary(updatePromises.length);
   } else {
-    console.log(`ℹ️ No variant price updates were necessary.`);
+    logger.logBatchSummary(0);
   }
 
   res.status(200).send('Webhook Processed Successfully');
