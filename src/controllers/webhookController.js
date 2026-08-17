@@ -1,6 +1,6 @@
 const shopifyService = require('../services/shopifyService');
 const config = require('../config');
-const { calculateSwedishPriceDetails } = require('../utils/priceCalculator');
+const { calculateSwedishPriceDetails, calculateSwedishPrice } = require('../utils/priceCalculator');
 const logger = require('../utils/logger');
 
 /**
@@ -23,6 +23,9 @@ async function handleProductUpdate(req, res) {
     masterProduct.variants.map(async (masterVariant) => {
       const masterSku = masterVariant.sku ? masterVariant.sku.trim() : null;
       const masterPrice = parseFloat(masterVariant.price);
+      const masterCompareAtPrice = (masterVariant.compare_at_price !== null && masterVariant.compare_at_price !== undefined && masterVariant.compare_at_price !== '')
+        ? parseFloat(masterVariant.compare_at_price)
+        : null;
 
       if (!masterSku) {
         logger.logWarning(`Master variant ID ${masterVariant.id} has no SKU. Skipping...`);
@@ -42,12 +45,27 @@ async function handleProductUpdate(req, res) {
         return;
       }
 
-      // 2. Calculate expected price details (Base price & Rounding increase)
+      // 2. Calculate expected prices for Child Store (Swedish store)
       const { basePrice, finalPrice: expectedChildPrice, roundingDifference } = calculateSwedishPriceDetails(masterPrice, config.priceMultiplier);
-      const currentChildPrice = parseFloat(childVariant.price);
-      const isAlreadyUpdated = Math.abs(currentChildPrice - expectedChildPrice) < 0.001;
+      const expectedChildCompareAtPrice = (masterCompareAtPrice !== null && !isNaN(masterCompareAtPrice))
+        ? calculateSwedishPrice(masterCompareAtPrice, config.priceMultiplier)
+        : null;
 
-      // 3. Log calculation & action details card
+      const currentChildPrice = childVariant.price ? parseFloat(childVariant.price) : null;
+      const currentChildCompareAtPrice = (childVariant.compareAtPrice !== null && childVariant.compareAtPrice !== undefined && childVariant.compareAtPrice !== '')
+        ? parseFloat(childVariant.compareAtPrice)
+        : null;
+
+      // 3. Check if both Price and Regular/CompareAtPrice are already up to date
+      const isPriceSame = currentChildPrice !== null && Math.abs(currentChildPrice - expectedChildPrice) < 0.001;
+      const isCompareAtPriceSame = (
+        (expectedChildCompareAtPrice === null && currentChildCompareAtPrice === null) ||
+        (expectedChildCompareAtPrice !== null && currentChildCompareAtPrice !== null && Math.abs(currentChildCompareAtPrice - expectedChildCompareAtPrice) < 0.001)
+      );
+
+      const isAlreadyUpdated = isPriceSame && isCompareAtPriceSame;
+
+      // 4. Log calculation & action details card
       logger.logVariantCalculation({
         sku: masterSku,
         masterPrice,
@@ -55,13 +73,13 @@ async function handleProductUpdate(req, res) {
         basePrice,
         roundingDifference,
         expectedChildPrice,
-        currentChildPrice,
+        currentChildPrice: currentChildPrice || 0,
         isAlreadyUpdated
       });
 
-      // 4. Queue price update if needed
+      // 5. Queue update if needed
       if (!isAlreadyUpdated) {
-        updatePromises.push(shopifyService.updateChildVariantPrice(childVariant.id, expectedChildPrice));
+        updatePromises.push(shopifyService.updateChildVariantPrice(childVariant.id, expectedChildPrice, expectedChildCompareAtPrice));
       }
     })
   );
@@ -80,4 +98,3 @@ async function handleProductUpdate(req, res) {
 module.exports = {
   handleProductUpdate
 };
-

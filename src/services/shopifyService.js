@@ -4,7 +4,7 @@ const logger = require('../utils/logger');
 /**
  * Fetch a variant by its SKU from the child store using Shopify GraphQL API
  * @param {string} sku - The variant SKU
- * @returns {Promise<Object|null>} The variant object { id, sku, price } or null if not found
+ * @returns {Promise<Object|null>} The variant object { id, sku, price, compareAtPrice } or null if not found
  */
 async function getChildVariantBySku(sku) {
   try {
@@ -18,6 +18,7 @@ async function getChildVariantBySku(sku) {
               legacyResourceId
               sku
               price
+              compareAtPrice
             }
           }
         }
@@ -58,7 +59,8 @@ async function getChildVariantBySku(sku) {
       return {
         id: numericId,
         sku: variantNode.sku,
-        price: variantNode.price
+        price: variantNode.price,
+        compareAtPrice: variantNode.compareAtPrice || null
       };
     }
 
@@ -70,19 +72,25 @@ async function getChildVariantBySku(sku) {
 }
 
 /**
- * Update the price of a specific variant in the child store
+ * Update the price and regular (compare_at_price) of a specific variant in the child store
  * @param {number|string} variantId - The variant ID to update
- * @param {number} newPrice - The calculated new price
+ * @param {number} newPrice - The calculated new sale/selling price
+ * @param {number|null} newCompareAtPrice - The calculated new regular/compare_at_price
  * @returns {Promise<void>}
  */
-async function updateChildVariantPrice(variantId, newPrice) {
+async function updateChildVariantPrice(variantId, newPrice, newCompareAtPrice = null) {
   try {
     const url = `https://${config.childStoreUrl}/admin/api/2024-01/variants/${variantId}.json`;
     const formattedPrice = newPrice.toFixed(2);
+    const formattedCompareAtPrice = (newCompareAtPrice !== null && newCompareAtPrice !== undefined && !isNaN(newCompareAtPrice))
+      ? newCompareAtPrice.toFixed(2)
+      : null;
+
     const payload = {
       variant: {
         id: variantId,
-        price: formattedPrice
+        price: formattedPrice,
+        compare_at_price: formattedCompareAtPrice
       }
     };
 
@@ -96,7 +104,8 @@ async function updateChildVariantPrice(variantId, newPrice) {
     });
 
     if (!response.ok) {
-      throw new Error(`Shopify API responded with status ${response.status}`);
+      const errorText = await response.text();
+      throw new Error(`Shopify API responded with status ${response.status}: ${errorText}`);
     }
 
     logger.logVariantUpdateSuccess(variantId, formattedPrice);
@@ -109,4 +118,3 @@ module.exports = {
   getChildVariantBySku,
   updateChildVariantPrice
 };
-
