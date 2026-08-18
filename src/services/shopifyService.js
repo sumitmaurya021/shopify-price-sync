@@ -109,8 +109,10 @@ async function updateChildVariantPrice(variantId, newPrice, newCompareAtPrice = 
     }
 
     logger.logVariantUpdateSuccess(variantId, formattedPrice);
+    return true;
   } catch (error) {
     logger.logError(`Error updating variant ${variantId}: ${error.message}`);
+    return false;
   }
 }
 

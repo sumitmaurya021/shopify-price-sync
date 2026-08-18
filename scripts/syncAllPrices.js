@@ -1,5 +1,6 @@
 const config = require('../src/config');
 const { getChildVariantBySku, updateChildVariantPrice } = require('../src/services/shopifyService');
+const { calculateSwedishPrice } = require('../src/utils/priceCalculator');
 
 // Sleep helper for Shopify API rate limit handling
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -119,9 +120,9 @@ async function syncAllPrices() {
           }
 
           // Expected values
-          const expectedPrice = parseFloat((masterPrice * config.priceMultiplier).toFixed(2));
+          const expectedPrice = calculateSwedishPrice(masterPrice, config.priceMultiplier);
           const expectedCompareAt = (masterCompareAt !== null && !isNaN(masterCompareAt))
-            ? parseFloat((masterCompareAt * config.priceMultiplier).toFixed(2))
+            ? calculateSwedishPrice(masterCompareAt, config.priceMultiplier)
             : null;
 
           const currentPrice = childVariant.price ? parseFloat(childVariant.price) : null;
@@ -142,8 +143,10 @@ async function syncAllPrices() {
             console.log(`     - Sale Price: ${currentPrice} -> ${expectedPrice} SEK (Master: ${masterPrice} DKK * ${config.priceMultiplier})`);
             console.log(`     - Regular Price: ${currentCompareAt || 'None'} -> ${expectedCompareAt || 'None'} SEK (Master: ${masterCompareAt || 'None'} DKK * ${config.priceMultiplier})`);
 
-            await updateChildVariantPrice(childVariant.id, expectedPrice, expectedCompareAt);
-            updatedCount++;
+            const success = await updateChildVariantPrice(childVariant.id, expectedPrice, expectedCompareAt);
+            if (success) {
+              updatedCount++;
+            }
 
             // Small delay to respect Shopify API rate limits (2 calls/sec bucket)
             await sleep(250);
